@@ -267,7 +267,8 @@ async function closePeekOr(windowId: number, otherwise: () => void) {
 /**
  * Hub commands openPeek(url), closePeek(), promotePeek() (the shell then adopts the new tab
  * through tabs.onCreated). Links leaving pinned tabs and favorites open in Peek while
- * state.peekPinnedLinks isn't false, natively (setPeekTabs).
+ * state.peekPinnedLinks isn't false, natively (setPeekTabs); so do Shift+clicked links while
+ * state.peekShiftClick isn't false (setShiftClickPeek).
  */
 function registerPeek(ctx: NativeContext) {
   if (!has('openPeek')) return;
@@ -277,6 +278,19 @@ function registerPeek(ctx: NativeContext) {
     closePeek: () => void chrome.flechaPrivate.closePeek(windowOf(caller())),
     promotePeek: () => void chrome.flechaPrivate.promotePeek(windowOf(caller())),
   });
+
+  // The browser keeps one switch for every window, incognito ones too: the regular shell's.
+  if (has('setShiftClickPeek') && !incognito) {
+    let shiftSent: boolean | undefined;
+    const applyShift = () => {
+      const enabled = ctx.store.state.peekShiftClick !== false;
+      if (enabled === shiftSent) return;
+      shiftSent = enabled;
+      void chrome.flechaPrivate.setShiftClickPeek(enabled);
+    };
+    applyShift();
+    ctx.store.onChange(applyShift);
+  }
 
   // The browser keeps one list for every window; an incognito window has no pinned tabs.
   if (!ctx.chromeTabId || incognito) return;
