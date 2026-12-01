@@ -34,6 +34,7 @@ import { registerSiteControls } from './siteControls';
 import { Favicons } from './favicons';
 import { tabHistory } from './lib/tabHistory';
 import { navigateTab } from './lib/navigate';
+import { nextZoom } from './lib/zoom';
 import { followedPreferences, incognito, incognitoState, sessionKey } from './incognito';
 
 const STATE_KEY = 'state';
@@ -48,6 +49,8 @@ const BEGUN_KEY = 'sessionBegun';
 /** How long Flecha must outlive a closed window before it is forgotten: quitting closes them all first. */
 const FORGET_CLOSED_MS = 3000;
 const ARCHIVE_ALARM = 'archive-stale';
+/** Shortcuts that mean the same in a Flechinha as in a main window: they are about no window's tabs. */
+const ANYWHERE: ReadonlySet<string> = new Set(['settings', 'shortcuts', 'newFlechinha']);
 
 const live = new Map<string, number>();
 const flechaIdFor = (chromeId: number) => [...live].find(([, c]) => c === chromeId)?.[0];
@@ -1428,7 +1431,7 @@ async function start() {
         // The new tab page is the shell's, as is the sidebar: zooming one zoomed both.
         if (isStartPage(tab) || isShellPage(tab)) return;
         const zoom = await chrome.tabs.getZoom(chromeId);
-        const next = step === 0 ? 1 : Math.min(5, Math.max(0.25, zoom + (step > 0 ? 0.1 : -0.1)));
+        const next = nextZoom(zoom, step);
         return chrome.tabs.setZoom(chromeId, next).then(() => refreshNav(win).then(sendState));
       });
     },
@@ -1735,9 +1738,11 @@ async function start() {
     run: async (command, windowId) => {
       // Next window is the same from any window, a Flechinha too.
       if (command === 'nextWindow' || command === 'previousWindow') return void cycleWindow(command === 'nextWindow' ? 1 : -1, windowId !== undefined && windowId >= 0 ? windowId : undefined);
-      // In a Flechinha, its own toolbar answers the few shortcuts it has. The browser is asked:
-      // it opens the Flechinhas for links from other apps itself, without telling the shell.
-      if (await isFlechinhaWindow(windowId)) return broadcast('flechinha:command', windowId, command);
+      // In a Flechinha, its own toolbar answers the shortcuts that are about its page; those
+      // about no window in particular (ANYWHERE) run as they do elsewhere, and the rest, about
+      // tabs and Spaces, do nothing there. The browser is asked: it opens the Flechinhas for
+      // links from other apps itself, without telling the shell.
+      if (!ANYWHERE.has(command) && (await isFlechinhaWindow(windowId))) return broadcast('flechinha:command', windowId, command);
       // Settings on a pane, asked for by an incognito window (runInRegularProfile).
       const pane = /^openSettings:(\w+)$/.exec(command);
       if (pane) return void openSettings(pane[1]);
