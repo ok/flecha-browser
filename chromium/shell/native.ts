@@ -10,7 +10,7 @@ import { SHORTCUTS, SPACE_MODIFIER, keysFor } from './lib/shortcuts';
 import { broadcast, callAs, caller, flashIn, handle, run as runHub, sendToWindow, windowOf } from './hub';
 import type { WindowView } from '../shared/types';
 import { flechaMenus } from './lib/menus';
-import { incognito } from './incognito';
+import { incognito, sessionKey } from './incognito';
 import { PHONE } from './features/responsive';
 import { SETTINGS_PAGE } from './settingsHandlers';
 
@@ -60,7 +60,9 @@ if (has('setShortcuts')) {
       // A menu item is for the window in front, which is the one it names.
       command.startsWith('menu:')
         ? callAs(ctx.viewOfWindow(windowId) ? { windowId } : undefined, () => runMenuCommand(ctx, command.slice(5), windowId))
-        : ctx.run(command, windowId),
+        : command === 'closeTab'
+          ? closePeekOr(windowId, () => ctx.run(command, windowId))
+          : ctx.run(command, windowId),
     ),
   );
 }
@@ -238,6 +240,28 @@ if (has('openPeek')) {
   chrome.flechaPrivate.onPeekChanged.addListener(
     when((_ctx, windowId: number, peek?: chrome.flechaPrivate.PeekState) => sendToWindow(windowId, 'peek', peek ?? null, windowId)),
   );
+}
+
+// The windows with a Peek open. The browser can't be asked, and the background can sleep
+// under an open Peek, so the list lives in session storage.
+const PEEKS_KEY = sessionKey('peekWindows');
+const peeks = chrome.storage.session.get(PEEKS_KEY).then((saved) => new Set((saved[PEEKS_KEY] as number[] | undefined) ?? []));
+const setPeek = async (windowId: number, open: boolean) => {
+  const windows = await peeks;
+  if (windows.has(windowId) === open) return;
+  if (open) windows.add(windowId);
+  else windows.delete(windowId);
+  await chrome.storage.session.set({ [PEEKS_KEY]: [...windows] });
+};
+if (has('openPeek')) {
+  chrome.flechaPrivate.onPeekChanged.addListener((windowId, peek) => void setPeek(windowId, !!peek));
+  chrome.windows.onRemoved.addListener((windowId) => void setPeek(windowId, false));
+}
+
+/** ⌘W closes what is in front: a window's Peek when it has one, rather than the tab behind it. */
+async function closePeekOr(windowId: number, otherwise: () => void) {
+  if (has('closePeek') && (await peeks).has(windowId)) void chrome.flechaPrivate.closePeek(windowId);
+  else otherwise();
 }
 
 /**
