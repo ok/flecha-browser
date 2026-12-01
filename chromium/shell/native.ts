@@ -118,6 +118,7 @@ function registerMenus(ctx: NativeContext) {
     const state = ctx.store.state;
     const menus = flechaMenus(state, {
       stayOnTop: focusedWindow !== undefined && (onTop.has(focusedWindow) || (focusedWindow === settingsWindow && onTop.size > 0)),
+      peek: focusedWindow !== undefined && peekWindows.has(focusedWindow),
       keys: (id) => keysFor(state, id),
       spaceModifier: SPACE_MODIFIER,
     });
@@ -242,16 +243,21 @@ if (has('openPeek')) {
   );
 }
 
-// The windows with a Peek open. The browser can't be asked, and the background can sleep
-// under an open Peek, so the list lives in session storage.
+// The windows with a Peek open, for the menu bar's Open Peek as Tab. The browser can't be
+// asked, and the background can sleep under an open Peek, so the list lives in session storage.
 const PEEKS_KEY = sessionKey('peekWindows');
-const peeks = chrome.storage.session.get(PEEKS_KEY).then((saved) => new Set((saved[PEEKS_KEY] as number[] | undefined) ?? []));
+const peekWindows = new Set<number>();
+const peeksLoaded = chrome.storage.session.get(PEEKS_KEY).then((saved) => {
+  for (const id of (saved[PEEKS_KEY] as number[] | undefined) ?? []) peekWindows.add(id);
+  refreshMenus();
+});
 const setPeek = async (windowId: number, open: boolean) => {
-  const windows = await peeks;
-  if (windows.has(windowId) === open) return;
-  if (open) windows.add(windowId);
-  else windows.delete(windowId);
-  await chrome.storage.session.set({ [PEEKS_KEY]: [...windows] });
+  await peeksLoaded;
+  if (peekWindows.has(windowId) === open) return;
+  if (open) peekWindows.add(windowId);
+  else peekWindows.delete(windowId);
+  refreshMenus();
+  await chrome.storage.session.set({ [PEEKS_KEY]: [...peekWindows] });
 };
 if (has('openPeek')) {
   chrome.flechaPrivate.onPeekChanged.addListener((windowId, peek) => void setPeek(windowId, !!peek));
@@ -260,7 +266,8 @@ if (has('openPeek')) {
 
 /** ⌘W closes what is in front: a window's Peek when it has one, rather than the tab behind it. */
 async function closePeekOr(windowId: number, otherwise: () => void) {
-  if (has('closePeek') && (await peeks).has(windowId)) void chrome.flechaPrivate.closePeek(windowId);
+  await peeksLoaded;
+  if (has('closePeek') && peekWindows.has(windowId)) void chrome.flechaPrivate.closePeek(windowId);
   else otherwise();
 }
 
@@ -276,7 +283,8 @@ function registerPeek(ctx: NativeContext) {
     // In the window that asks; without one, the browser takes the window in front.
     openPeek: (url: string) => void chrome.flechaPrivate.openPeek(String(url), windowOf(caller())),
     closePeek: () => void chrome.flechaPrivate.closePeek(windowOf(caller())),
-    promotePeek: () => void chrome.flechaPrivate.promotePeek(windowOf(caller())),
+    // A shortcut or the menu bar names the window; a frame page asks for its own.
+    promotePeek: (windowId?: number) => void chrome.flechaPrivate.promotePeek(typeof windowId === 'number' && windowId >= 0 ? windowId : windowOf(caller())),
   });
 
   // The browser keeps one switch for every window, incognito ones too: the regular shell's.
@@ -485,6 +493,7 @@ export function shortcutMap(state: Store['state']): Record<string, string> {
     map[`${SPACE_MODIFIER}+${i}`] = `selectSpace:${i}`;
   }
   // ⌘O in a Flechinha: Open in Flecha, as in the Electron spike (the toolbar's button says so).
+  // It stays so when openPeekAsTab, which has the same keys by default, is given others.
   map['CmdOrCtrl+O'] = 'openInFlecha';
   // Chromium's other zoom keys, ⌘⇧= (⌘+) and ⌘⇧−, are a slip away from split's ⌃⇧= and ⌃⇧−,
   // which the welcome tour asks for. Left to Chromium, they zoomed the new tab page, and with

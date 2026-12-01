@@ -1647,6 +1647,7 @@ async function start() {
     nextEnvironment: () => call('nextEnvironment'),
     editBoost: () => call('editBoost'),
     closePeek: () => call('closePeek'),
+    openPeekAsTab: () => call('promotePeek'),
     viewSource: withTab((tab, win) => isWebPage(tab.url) && addTab(win.view, `view-source:${tab.url}`, { activate: true })),
     shortcuts: () => showSettings('shortcuts'),
   };
@@ -1744,6 +1745,8 @@ async function start() {
       // links from other apps itself, without telling the shell.
       if (!ANYWHERE.has(command) && (await isFlechinhaWindow(windowId))) return broadcast('flechinha:command', windowId, command);
       // Settings on a pane, asked for by an incognito window (runInRegularProfile).
+      // The Peek of the window the keys were pressed in, which need not be the main one.
+      if (command === 'openPeekAsTab') return void call('promotePeek', windowId);
       const pane = /^openSettings:(\w+)$/.exec(command);
       if (pane) return void openSettings(pane[1]);
       const numbered = /^select(Tab|Space):(\d)$/.exec(command);
