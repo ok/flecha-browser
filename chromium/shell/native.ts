@@ -60,9 +60,7 @@ if (has('setShortcuts')) {
       // A menu item is for the window in front, which is the one it names.
       command.startsWith('menu:')
         ? callAs(ctx.viewOfWindow(windowId) ? { windowId } : undefined, () => runMenuCommand(ctx, command.slice(5), windowId))
-        : command === 'closeTab'
-          ? closePeekOr(windowId, () => ctx.run(command, windowId))
-          : ctx.run(command, windowId),
+        : ctx.run(command, windowId),
     ),
   );
 }
@@ -264,12 +262,18 @@ if (has('openPeek')) {
   chrome.windows.onRemoved.addListener((windowId) => void setPeek(windowId, false));
 }
 
-/** ⌘W closes what is in front: a window's Peek when it has one, rather than the tab behind it. */
-async function closePeekOr(windowId: number, otherwise: () => void) {
-  await peeksLoaded;
-  if (has('closePeek') && peekWindows.has(windowId)) void chrome.flechaPrivate.closePeek(windowId);
-  else otherwise();
+/**
+ * The page in a window's Peek, if it has one. The browser is asked each time: the background
+ * can sleep under an open Peek, and wakes to the shortcut.
+ */
+export async function peekIn(windowId: number | undefined): Promise<chrome.flechaPrivate.PeekPage | undefined> {
+  if (windowId === undefined || windowId < 0 || !has('getPeek')) return undefined;
+  return chrome.flechaPrivate.getPeek(windowId).catch(() => undefined);
 }
+
+/** Runs a page shortcut on a window's Peek (lib/peekCommands.ts). */
+export const peekCommand = (command: chrome.flechaPrivate.PeekAction, windowId: number) =>
+  chrome.flechaPrivate.peekCommand(command, windowId);
 
 /**
  * Hub commands openPeek(url), closePeek(), promotePeek() (the shell then adopts the new tab
